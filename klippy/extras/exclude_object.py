@@ -51,6 +51,7 @@ class ExcludeObject:
             self.extruder_adj = 0
             self.initial_extrusion_moves = 5
             self.last_position = [0., 0., 0., 0.]
+            self.active_extruder = None
 
             self.get_position()
             self.last_position_extruded[:] = self.last_position
@@ -97,7 +98,29 @@ class ExcludeObject:
         offset = self._get_extrusion_offsets(len(pos))
         for i in range(len(pos)):
             self.last_position[i] = pos[i] + offset[i]
+        self._sync_active_extruder(self.last_position)
         return list(self.last_position)
+
+    def _sync_active_extruder(self, pos):
+        # Each physical extruder has an independent E coordinate.  The
+        # exclude-object transform historically kept some E history globally,
+        # so changing tools inside an excluded object could apply the previous
+        # tool's extrusion adjustment to the newly active tool.  Resynchronise
+        # the E-only history on every tool change while retaining XYZ offsets.
+        ename = self.toolhead.get_extruder().get_name()
+        if ename == self.active_extruder:
+            return
+        self.active_extruder = ename
+        epos = pos[3]
+        self.last_position[3] = epos
+        self.last_position_extruded[3] = epos
+        self.last_position_excluded[3] = epos
+        self.max_position_extruded = epos
+        self.max_position_excluded = epos
+        self.extruder_adj = 0
+        # The transform is already established; do not delay exclusion for
+        # five extrusion moves merely because the active tool changed.
+        self.initial_extrusion_moves = 0
 
     def _normal_move(self, newpos, speed):
         offset = self._get_extrusion_offsets(len(newpos))
@@ -180,6 +203,7 @@ class ExcludeObject:
         return status
 
     def move(self, newpos, speed):
+        self._sync_active_extruder(newpos)
         move_in_excluded_region = self._test_in_excluded_region()
         self.last_speed = speed
 
